@@ -195,23 +195,25 @@ jobs:
           done
 
   # MSRV floor plus both sides of the 1.59 inline-assembly stabilization on
-  # x86_64: 1.51 and 1.58 must build with prefetch as a no-op, 1.59 is the
-  # first release that emits it. Dev-only manifest sections are stripped
-  # first (criterion needs a modern toolchain, pre-1.70 cargo cannot reach
-  # the sparse index); with no other dependencies the build is fully offline.
+  # x86_64. Read prefetch goes through `core::arch`'s `_mm_prefetch`, so
+  # every release must emit it; `prefetchw` comes from inline assembly and
+  # must be absent on 1.51 and 1.58 (which still have to build) and present
+  # from 1.59. Dev-only manifest sections are stripped first (criterion
+  # needs a modern toolchain, pre-1.70 cargo cannot reach the sparse index);
+  # with no other dependencies the build is fully offline.
   msrv:
     strategy:
       fail-fast: false
       matrix:
         include:
           - version: "1.51.0"
-            expect: absent
+            prefetchw: absent
           - version: "1.58.0"
-            expect: absent
+            prefetchw: absent
           - version: "1.59.0"
-            expect: present
+            prefetchw: present
 
-    name: msrv ${{ matrix.version }} - asm ${{ matrix.expect }} - x86_64-unknown-linux-gnu
+    name: msrv ${{ matrix.version }} - prefetchw ${{ matrix.prefetchw }} - x86_64-unknown-linux-gnu
     runs-on: ubuntu-latest
 
     steps:
@@ -247,16 +249,20 @@ jobs:
       - name: Build docs
         run: cargo doc --offline --all-features
 
-      - name: Assert prefetch instructions are ${{ matrix.expect }}
+      - name: Assert read prefetch is emitted and prefetchw is ${{ matrix.prefetchw }}
         run: |
           set -eu
           asm=$(ls target/debug/deps/branches-*.s)
-          for mnemonic in prefetcht0 prefetchw; do
-            if grep -qw "$mnemonic" $asm; then
+          check() {
+            if grep -qw "$1" $asm; then
               found=present
             else
               found=absent
             fi
-            echo "$mnemonic: $found (expected ${{ matrix.expect }})"
-            test "$found" = "${{ matrix.expect }}"
+            echo "$1: $found (expected $2)"
+            test "$found" = "$2"
+          }
+          for mnemonic in prefetcht0 prefetcht1 prefetcht2 prefetchnta; do
+            check "$mnemonic" present
           done
+          check prefetchw "${{ matrix.prefetchw }}"

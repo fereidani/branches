@@ -4,7 +4,8 @@ use std::str;
 
 // rustc releases gating version-dependent code paths. Keep in sync with the
 // cfg names used in src/lib.rs and the check-cfg list in Cargo.toml.
-// 1.54: macro invocations in attribute values (`doc = include_str!(...)`).
+// 1.54: macro invocations in attribute values (`doc = include_str!(...)`),
+//       `core::arch::x86_64::_MM_HINT_ET0`.
 // 1.57: `unreachable_unchecked` callable in const fn (`assume` emits a hint).
 // 1.59: inline assembly on x86/x86_64, aarch64 and riscv64.
 // 1.81: `core::hint::assert_unchecked`.

@@ -56,7 +56,8 @@ Guidelines:
 - Only prefetch a small distance ahead (tune empirically).
 - Too-far or excessive prefetching can evict useful cache lines.
 - Never rely on prefetch for correctness; it is purely a performance hint.
-- Prefetch hints are emitted on `x86`/`x86_64`, `aarch64`, and `riscv64` with the `zicbop` target feature (`-C target-feature=+zicbop`) on rustc 1.59+, `s390x` on rustc 1.84+, and `powerpc`/`powerpc64` on rustc 1.95+ (the releases that stabilized inline assembly for each architecture); on older stable compilers and other targets they compile to no-ops, while nightly defers to LLVM.
+- Prefetch hints are emitted on `x86`/`x86_64` on every supported compiler, through the stable `core::arch` intrinsic `_mm_prefetch`, so the optimizer can fold the address computation into the prefetch instruction. No other architecture has a stable prefetch intrinsic, so they use inline assembly and emit the hint from the release that stabilized it for the architecture: `aarch64` and `riscv64` with the `zicbop` target feature (`-C target-feature=+zicbop`) on rustc 1.59+, `s390x` on rustc 1.84+, and `powerpc`/`powerpc64` on rustc 1.95+. On older stable compilers and other targets they compile to no-ops, while nightly defers to LLVM.
+- Write prefetch on `x86_64` emits `prefetchw` through inline assembly on rustc 1.59+, because LLVM only selects that instruction when the build targets a CPU with the PRFCHW extension. On 32-bit `x86`, and on `x86_64` with rustc 1.51-1.58, it goes through `_mm_prefetch`: `prefetchw` when the build targets a CPU with PRFCHW (rustc 1.54+), `prefetcht0` otherwise.
 - `s390x` (`pfd`) and `powerpc`/`powerpc64` (`dcbt`/`dcbtst`) have no cache-level selection, so `LOCALITY` is ignored on those architectures.
 
 ### Likely/Unlikely example
@@ -168,7 +169,7 @@ By correctly using the functions provided by branches, you can achieve a 10-20% 
 
 ## Minimum Supported Rust Version
 
-The MSRV is 1.51.0, the release that stabilized the const generics used by the prefetch API. The branch hint functions (`likely`, `unlikely`, `mark_unlikely`, `abort`) are fully functional on every supported compiler; `assume` is a `const fn` that compiles to a no-op on rustc 1.51-1.56; the prefetch functions emit instructions starting with the rustc versions listed above and compile to no-ops on older stable compilers.
+The MSRV is 1.51.0, the release that stabilized the const generics used by the prefetch API. The branch hint functions (`likely`, `unlikely`, `mark_unlikely`, `abort`) are fully functional on every supported compiler; `assume` is a `const fn` that compiles to a no-op on rustc 1.51-1.56; the prefetch functions emit instructions on every supported compiler on `x86`/`x86_64`, and starting with the rustc versions listed above on the other architectures, where they compile to no-ops on older stable compilers.
 
 ## License
 

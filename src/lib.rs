@@ -249,56 +249,59 @@ pub fn unlikely(b: bool) -> bool {
 ///
 /// # Supported architectures
 ///
-/// On stable, the hint is emitted on rustc 1.59 or newer (the release that
-/// stabilized inline assembly) for `x86`/`x86_64` (with the `sse` target
-/// feature, enabled by default on `x86_64` and `i686` targets), `aarch64`,
-/// and `riscv64` when compiled with the `zicbop` target feature
-/// (`-C target-feature=+zicbop`); on rustc 1.84 or newer for `s390x`; and
-/// on rustc 1.95 or newer for `powerpc`/`powerpc64` (the releases that
-/// stabilized inline assembly for those architectures). `s390x`,
-/// `powerpc` and `powerpc64` have a single prefetch instruction with no
-/// cache-level selection, so `LOCALITY` is ignored there. On other targets,
-/// and on stable compilers older than the listed versions, this compiles to
-/// a no-op. On nightly, the hint is lowered by LLVM for every architecture
-/// that supports one.
+/// On stable, `x86`/`x86_64` (with the `sse` target feature, enabled by
+/// default on `x86_64` and `i686` targets) emit the hint on every supported
+/// compiler through the `core::arch` intrinsic `_mm_prefetch`, which lets
+/// the optimizer fold the address computation into the prefetch instruction.
+/// The other architectures have no stable prefetch intrinsic and use inline
+/// assembly, so the hint is emitted starting with the release that
+/// stabilized it for the architecture: rustc 1.59 for `aarch64` and for
+/// `riscv64` when compiled with the `zicbop` target feature
+/// (`-C target-feature=+zicbop`), rustc 1.84 for `s390x`, and rustc 1.95
+/// for `powerpc`/`powerpc64`. `s390x`, `powerpc` and `powerpc64` have a
+/// single prefetch instruction with no cache-level selection, so `LOCALITY`
+/// is ignored there. On other targets, and on stable compilers older than
+/// the listed versions, this compiles to a no-op. On nightly, the hint is
+/// lowered by LLVM for every architecture that supports one.
 #[inline(always)]
 #[cfg(feature = "prefetch")]
 pub fn prefetch_read_data<T, const LOCALITY: i32>(addr: *const T) {
     let _ = addr;
     #[cfg(branches_stable)]
     {
-        // Inline assembly was stabilized in Rust 1.59, so older stable
-        // compilers stay a no-op instead of failing to build.
+        // `core::arch`'s `_mm_prefetch` is stable since Rust 1.27, so every
+        // supported compiler emits the hint. Unlike an `asm!` block, which
+        // needs the address materialized in a register, the intrinsic lets
+        // LLVM fold the address computation into the instruction's
+        // addressing mode. The call is only `unsafe` because `_mm_prefetch`
+        // is a `#[target_feature(enable = "sse")]` function, and the cfg
+        // guarantees that feature.
         #[cfg(all(
-            rustc_ge_1_59_0,
             any(target_arch = "x86", target_arch = "x86_64"),
             target_feature = "sse"
         ))]
         unsafe {
+            #[cfg(target_arch = "x86")]
+            use core::arch::x86::{
+                _mm_prefetch, _MM_HINT_NTA, _MM_HINT_T0, _MM_HINT_T1, _MM_HINT_T2,
+            };
+            #[cfg(target_arch = "x86_64")]
+            use core::arch::x86_64::{
+                _mm_prefetch, _MM_HINT_NTA, _MM_HINT_T0, _MM_HINT_T1, _MM_HINT_T2,
+            };
+            let addr = addr as *const i8;
             match LOCALITY {
-                0 => core::arch::asm!(
-                    "prefetcht0 [{}]",
-                    in(reg) addr,
-                    options(nostack, readonly, preserves_flags)
-                ), // L1 cache
-                1 => core::arch::asm!(
-                    "prefetcht1 [{}]",
-                    in(reg) addr,
-                    options(nostack, readonly, preserves_flags)
-                ), // L2 cache
-                2 => core::arch::asm!(
-                    "prefetcht2 [{}]",
-                    in(reg) addr,
-                    options(nostack, readonly, preserves_flags)
-                ), // L3 cache
-                _ => core::arch::asm!(
-                    "prefetchnta [{}]",
-                    in(reg) addr,
-                    options(nostack, readonly, preserves_flags)
-                ), // Non-temporal
+                0 => _mm_prefetch(addr, _MM_HINT_T0),  // L1 cache
+                1 => _mm_prefetch(addr, _MM_HINT_T1),  // L2 cache
+                2 => _mm_prefetch(addr, _MM_HINT_T2),  // L3 cache
+                _ => _mm_prefetch(addr, _MM_HINT_NTA), // Non-temporal
             }
         }
 
+        // Inline assembly was stabilized in Rust 1.59, so on the remaining
+        // architectures older stable compilers stay a no-op instead of
+        // failing to build.
+        //
         // `prfm` only exists on AArch64; 32-bit ARM would need `pld`, which
         // not every 32-bit ARM target supports, so arm stays a no-op.
         #[cfg(all(rustc_ge_1_59_0, target_arch = "aarch64"))]
@@ -399,31 +402,40 @@ pub fn prefetch_read_data<T, const LOCALITY: i32>(addr: *const T) {
 /// * `addr` - A pointer to the data to prefetch.
 /// * `LOCALITY` - The cache level to prefetch into: `0` = L1, `1` = L2,
 ///   `2` = L3, any other value = non-temporal. The convention is identical
-///   on stable and nightly toolchains. On `x86_64` there is a single
+///   on stable and nightly toolchains. On `x86`/`x86_64` there is a single
 ///   write-prefetch instruction, so `LOCALITY` is ignored there.
 ///
 /// # Supported architectures
 ///
-/// On stable, the hint is emitted on rustc 1.59 or newer (the release that
-/// stabilized inline assembly) for `x86`/`x86_64` (with the `sse` target
-/// feature, enabled by default on `x86_64` and `i686` targets), `aarch64`,
-/// and `riscv64` when compiled with the `zicbop` target feature
-/// (`-C target-feature=+zicbop`); on rustc 1.84 or newer for `s390x`; and
-/// on rustc 1.95 or newer for `powerpc`/`powerpc64` (the releases that
-/// stabilized inline assembly for those architectures). `s390x`,
-/// `powerpc` and `powerpc64` have a single write-prefetch instruction with
-/// no cache-level selection, so `LOCALITY` is ignored there. On other
-/// targets, and on stable compilers older than the listed versions, this
-/// compiles to a no-op. On nightly, the hint is lowered by LLVM for every
-/// architecture that supports one.
+/// On stable, `x86_64` emits `prefetchw` through inline assembly on rustc
+/// 1.59 or newer (the release that stabilized it), whatever CPU the build
+/// targets. 32-bit `x86` with the `sse` target feature, and `x86_64` on
+/// rustc 1.51-1.58, go through the `core::arch` intrinsic `_mm_prefetch`
+/// instead: it emits `prefetchw` when the build targets a CPU with the
+/// PRFCHW extension (for example through `-C target-cpu`) on rustc 1.54 or
+/// newer, and a read prefetch into L1 (`prefetcht0`) otherwise. The other
+/// architectures use inline assembly as well, so the hint is emitted
+/// starting with the release that stabilized it for the architecture:
+/// rustc 1.59 for `aarch64` and for `riscv64` when compiled with the
+/// `zicbop` target feature (`-C target-feature=+zicbop`), rustc 1.84 for
+/// `s390x`, and rustc 1.95 for `powerpc`/`powerpc64`. `s390x`, `powerpc`
+/// and `powerpc64` have a single write-prefetch instruction with no
+/// cache-level selection, so `LOCALITY` is ignored there. On other targets,
+/// and on stable compilers older than the listed versions, this compiles to
+/// a no-op. On nightly, the hint is lowered by LLVM for every architecture
+/// that supports one.
 #[inline(always)]
 #[cfg(feature = "prefetch")]
 pub fn prefetch_write_data<T, const LOCALITY: i32>(addr: *const T) {
     let _ = addr;
     #[cfg(branches_stable)]
     {
-        // Inline assembly was stabilized in Rust 1.59, so older stable
-        // compilers stay a no-op instead of failing to build.
+        // x86_64 keeps its `asm!` block (stable since Rust 1.59): LLVM only
+        // lowers a write prefetch to `prefetchw` when the PRFCHW target
+        // feature is enabled, which is not part of the x86_64 baseline and
+        // cannot be detected with `cfg` on stable, so going through
+        // `_mm_prefetch` would silently turn default builds into a plain
+        // read prefetch.
         #[cfg(all(rustc_ge_1_59_0, target_arch = "x86_64"))]
         unsafe {
             core::arch::asm!(
@@ -433,18 +445,34 @@ pub fn prefetch_write_data<T, const LOCALITY: i32>(addr: *const T) {
             ) // Write-prefetch for L1/L2/L3 cache
         }
 
-        // 32-bit x86: `prefetchw` faults on CPUs without the PRFCHW/3DNow!
-        // extension, so fall back to a plain read prefetch into L1, the same
-        // strategy GCC and Clang use for `__builtin_prefetch(p, 1)` there.
-        #[cfg(all(rustc_ge_1_59_0, target_arch = "x86", target_feature = "sse"))]
+        // 32-bit x86, where an unconditional `prefetchw` faults on CPUs
+        // without the PRFCHW/3DNow! extension, and x86_64 compilers that
+        // predate inline assembly: `_mm_prefetch` with `_MM_HINT_ET0` emits
+        // `prefetchw` when the build targets a CPU with PRFCHW and falls
+        // back to a read prefetch into L1 (`prefetcht0`) otherwise, the same
+        // strategy GCC and Clang use for `__builtin_prefetch(p, 1)`.
+        // `_MM_HINT_ET0` exists since Rust 1.54; older compilers have no
+        // write hint at all, so they request the read prefetch directly.
+        #[cfg(all(
+            target_feature = "sse",
+            any(target_arch = "x86", all(target_arch = "x86_64", not(rustc_ge_1_59_0)))
+        ))]
         unsafe {
-            core::arch::asm!(
-                "prefetcht0 [{}]",
-                in(reg) addr,
-                options(nostack, readonly, preserves_flags)
-            )
+            #[cfg(rustc_ge_1_54_0)]
+            use arch::_MM_HINT_ET0 as HINT;
+            #[cfg(not(rustc_ge_1_54_0))]
+            use arch::_MM_HINT_T0 as HINT;
+            #[cfg(target_arch = "x86")]
+            use core::arch::x86 as arch;
+            #[cfg(target_arch = "x86_64")]
+            use core::arch::x86_64 as arch;
+            arch::_mm_prefetch(addr as *const i8, HINT)
         }
 
+        // Inline assembly was stabilized in Rust 1.59, so on the remaining
+        // architectures older stable compilers stay a no-op instead of
+        // failing to build.
+        //
         // `prfm` only exists on AArch64; 32-bit ARM would need `pldw`, which
         // requires the MP extension, so arm stays a no-op.
         #[cfg(all(rustc_ge_1_59_0, target_arch = "aarch64"))]
