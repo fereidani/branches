@@ -83,3 +83,25 @@ fn test_prefetch_multiple_addresses() {
     let checksum: u32 = big.iter().map(|&b| b as u32).sum();
     assert_eq!(checksum, (0u32..256).sum());
 }
+
+// The pointee may be unsized: only the address of a slice, `str` or trait
+// object pointer is used.
+#[test]
+#[cfg(feature = "prefetch")]
+fn test_prefetch_unsized_pointees() {
+    let buf = [7u8; 64];
+    let slice: &[u8] = &buf;
+    let text: &str = "prefetch";
+    let object: &dyn core::fmt::Debug = &buf;
+    prefetch_read_data::<_, 0>(slice as *const [u8]);
+    prefetch_write_data::<_, 0>(slice as *const [u8]);
+    prefetch_read_data::<_, 1>(text as *const str);
+    prefetch_write_data::<_, 1>(text as *const str);
+    prefetch_read_data::<_, 2>(object as *const dyn core::fmt::Debug);
+    prefetch_write_data::<_, 2>(object as *const dyn core::fmt::Debug);
+    // References coerce to the matching raw pointer as before.
+    prefetch_read_data::<[u8], 3>(slice);
+    prefetch_read_data::<_, 3>(&buf);
+    assert_eq!(buf.iter().map(|&b| b as u32).sum::<u32>(), 7 * 64);
+    assert_eq!(text, "prefetch");
+}

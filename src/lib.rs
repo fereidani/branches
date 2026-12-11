@@ -265,7 +265,10 @@ pub fn unlikely(b: bool) -> bool {
 /// lowered by LLVM for every architecture that supports one.
 #[inline(always)]
 #[cfg(feature = "prefetch")]
-pub fn prefetch_read_data<T, const LOCALITY: i32>(addr: *const T) {
+pub fn prefetch_read_data<T: ?Sized, const LOCALITY: i32>(addr: *const T) {
+    // Only the address matters: drop the metadata of slice and trait object
+    // pointers, which neither a register operand nor the intrinsics accept.
+    let addr = addr as *const u8;
     let _ = addr;
     #[cfg(branches_stable)]
     {
@@ -426,7 +429,10 @@ pub fn prefetch_read_data<T, const LOCALITY: i32>(addr: *const T) {
 /// that supports one.
 #[inline(always)]
 #[cfg(feature = "prefetch")]
-pub fn prefetch_write_data<T, const LOCALITY: i32>(addr: *const T) {
+pub fn prefetch_write_data<T: ?Sized, const LOCALITY: i32>(addr: *const T) {
+    // Only the address matters: drop the metadata of slice and trait object
+    // pointers, which neither a register operand nor the intrinsics accept.
+    let addr = addr as *const u8;
     let _ = addr;
     #[cfg(branches_stable)]
     {
