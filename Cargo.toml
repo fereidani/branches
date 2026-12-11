@@ -19,8 +19,10 @@ prefetch = []
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
-    'cfg(branches_stable)',
-    'cfg(branches_nightly)',
+    'cfg(branches_process_crash)',
+    'cfg(branches_process_abort_immediate)',
+    'cfg(branches_intrinsics_abort)',
+    'cfg(branches_intrinsics_prefetch)',
     'cfg(branches_cold_weights)',
     'cfg(rustc_ge_1_54_0)',
     'cfg(rustc_ge_1_57_0)',

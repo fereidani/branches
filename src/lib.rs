@@ -16,10 +16,23 @@
            See the project README for the full documentation."
 )]
 #![warn(missing_docs, missing_debug_implementations)]
-#![cfg_attr(branches_nightly, feature(core_intrinsics))]
-#![cfg_attr(branches_nightly, allow(internal_features))]
-// Provides branch detection functions for Rust, using built-in Rust features
-// on stable and core::intrinsics on nightly.
+// Everything is built from stable Rust on every channel. Unstable APIs are
+// only used where no stable equivalent exists, and only after build.rs has
+// test-compiled that exact API with the compiler of the current build (see
+// `nightly_probes` there), so a nightly that lacks or renamed one falls back
+// to the stable code instead of failing to build.
+#![cfg_attr(
+    any(branches_process_crash, branches_process_abort_immediate),
+    feature(abort_immediate)
+)]
+#![cfg_attr(
+    any(branches_intrinsics_abort, branches_intrinsics_prefetch),
+    feature(core_intrinsics)
+)]
+#![cfg_attr(
+    any(branches_intrinsics_abort, branches_intrinsics_prefetch),
+    allow(internal_features)
+)]
 
 // No one likes to visit this function.
 //
@@ -30,12 +43,12 @@
 // build.rs) the optimizer converts the call into `!prof` branch weights as it
 // inlines, so the call may vanish from callers; at other opt levels no
 // weights are recorded and the call has to stay out of line.
-#[cfg(all(branches_stable, not(rustc_ge_1_95_0)))]
+#[cfg(not(rustc_ge_1_95_0))]
 #[cfg_attr(not(branches_cold_weights), inline(never))]
 #[cold]
 const fn cold_and_empty() {}
 
-#[cfg(all(branches_stable, rustc_ge_1_95_0))]
+#[cfg(rustc_ge_1_95_0)]
 use core::hint::cold_path as cold_and_empty;
 
 /// Aborts the execution of the process immediately and without any cleanup.
@@ -50,18 +63,35 @@ use core::hint::cold_path as cold_and_empty;
 /// on every channel, which raises `SIGABRT` on Unix and honors registered
 /// abort handlers.
 ///
-/// If the std feature is disabled, this function executes a trap instruction
-/// on nightly, and panics by calling `panic!()` on stable. In the panicking
-/// case, `extern "C"` guarantees this function does not unwind, but actual
-/// termination depends on the registered panic handler: a handler that loops
-/// forever (common in embedded code) hangs instead of aborting.
+/// If the std feature is disabled, stable Rust has no way to abort, so this
+/// function panics by calling `panic!()`. In the panicking case, `extern "C"`
+/// guarantees this function does not unwind, but actual termination depends
+/// on the registered panic handler: a handler that loops forever (common in
+/// embedded code) hangs instead of aborting. On nightly compilers that
+/// provide an abort primitive for `core` (detected when the crate is built),
+/// it executes a trap instruction instead.
 #[cold]
 pub extern "C" fn abort() -> ! {
     #[cfg(feature = "std")]
     std::process::abort();
-    #[cfg(all(not(feature = "std"), branches_nightly))]
-    core::intrinsics::abort_immediate();
-    #[cfg(all(not(feature = "std"), branches_stable))]
+    // At most one of these cfgs is set, and only without `std`: build.rs
+    // emits the first of them that compiles on the current nightly.
+    #[cfg(branches_process_crash)]
+    core::process::crash();
+    #[cfg(branches_process_abort_immediate)]
+    core::process::abort_immediate();
+    // Safe on recent nightlies, an `unsafe fn` on old ones.
+    #[cfg(branches_intrinsics_abort)]
+    #[allow(unused_unsafe)]
+    unsafe {
+        core::intrinsics::abort()
+    }
+    #[cfg(not(any(
+        feature = "std",
+        branches_process_crash,
+        branches_process_abort_immediate,
+        branches_intrinsics_abort
+    )))]
     panic!("branches::abort() called");
 }
 
@@ -92,21 +122,19 @@ pub const unsafe fn assume(b: bool) {
     let _ = b;
     // Rust >= 1.81.0: use the newer `assert_unchecked` hint. Clippy cannot
     // see that the cfg guarantees the API exists.
-    #[cfg(all(branches_stable, rustc_ge_1_81_0))]
+    #[cfg(rustc_ge_1_81_0)]
     #[allow(clippy::incompatible_msrv)]
     {
         core::hint::assert_unchecked(b)
     }
     // Rust 1.57-1.80: `unreachable_unchecked`, const-callable since 1.57.
-    #[cfg(all(branches_stable, rustc_ge_1_57_0, not(rustc_ge_1_81_0)))]
+    #[cfg(all(rustc_ge_1_57_0, not(rustc_ge_1_81_0)))]
     {
         if !b {
             core::hint::unreachable_unchecked()
         }
     }
-    #[cfg(all(branches_nightly, rustc_ge_1_57_0))]
-    core::intrinsics::assume(b)
-    // Pre-1.57 compilers, stable or nightly, fall through to the no-op.
+    // Pre-1.57 compilers fall through to the no-op.
 }
 
 /// Hints to the compiler that the branch condition is likely to be true.
@@ -121,7 +149,6 @@ pub const unsafe fn assume(b: bool) {
 #[inline(always)]
 pub fn likely(b: bool) -> bool {
     // On 1.95+ `cold_and_empty` is `cold_path`; clippy can't see the cfg.
-    #[cfg(branches_stable)]
     #[allow(clippy::incompatible_msrv)]
     {
         if !b {
@@ -129,8 +156,6 @@ pub fn likely(b: bool) -> bool {
         }
         b
     }
-    #[cfg(branches_nightly)]
-    core::intrinsics::likely(b)
 }
 
 /// Marks a code block as cold, indicating to the compiler that it is unlikely to be called.
@@ -221,7 +246,6 @@ pub use core::hint::cold_path as mark_unlikely;
 #[inline(always)]
 pub fn unlikely(b: bool) -> bool {
     // On 1.95+ `cold_and_empty` is `cold_path`; clippy can't see the cfg.
-    #[cfg(branches_stable)]
     #[allow(clippy::incompatible_msrv)]
     {
         if b {
@@ -229,8 +253,6 @@ pub fn unlikely(b: bool) -> bool {
         }
         b
     }
-    #[cfg(branches_nightly)]
-    core::intrinsics::unlikely(b)
 }
 
 /// Prefetches data for reading into the cache.
@@ -248,7 +270,7 @@ pub fn unlikely(b: bool) -> bool {
 /// * `addr` - A pointer to the data to prefetch.
 /// * `LOCALITY` - The cache level to prefetch into: `0` = L1, `1` = L2,
 ///   `2` = L3, any other value = non-temporal. The convention is identical
-///   on stable and nightly toolchains.
+///   on every toolchain.
 ///
 /// # Supported architectures
 ///
@@ -264,8 +286,12 @@ pub fn unlikely(b: bool) -> bool {
 /// for `powerpc`/`powerpc64`. `s390x`, `powerpc` and `powerpc64` have a
 /// single prefetch instruction with no cache-level selection, so `LOCALITY`
 /// is ignored there. On other targets, and on stable compilers older than
-/// the listed versions, this compiles to a no-op. On nightly, the hint is
-/// lowered by LLVM for every architecture that supports one.
+/// the listed versions, this compiles to a no-op.
+///
+/// On nightly compilers that provide LLVM's prefetch intrinsic (detected when
+/// the crate is built), architectures other than `x86`/`x86_64` use it
+/// instead: it covers every architecture LLVM has a prefetch instruction
+/// for, and folds the address computation like `_mm_prefetch` does.
 #[inline(always)]
 #[cfg(feature = "prefetch")]
 pub fn prefetch_read_data<T: ?Sized, const LOCALITY: i32>(addr: *const T) {
@@ -273,7 +299,7 @@ pub fn prefetch_read_data<T: ?Sized, const LOCALITY: i32>(addr: *const T) {
     // pointers, which neither a register operand nor the intrinsics accept.
     let addr = addr as *const u8;
     let _ = addr;
-    #[cfg(branches_stable)]
+    #[cfg(not(branches_intrinsics_prefetch))]
     {
         // `core::arch`'s `_mm_prefetch` is stable since Rust 1.27, so every
         // supported compiler emits the hint. Unlike an `asm!` block, which
@@ -377,11 +403,13 @@ pub fn prefetch_read_data<T: ?Sized, const LOCALITY: i32>(addr: *const T) {
             );
         }
     }
-    #[cfg(branches_nightly)]
+    // build.rs only sets this cfg on nightly, for architectures other than
+    // x86, and after checking that these exact calls compile.
+    #[cfg(branches_intrinsics_prefetch)]
     {
         // `core::intrinsics` uses the opposite locality convention
         // (0 = no locality .. 3 = maximally local), so translate to keep
-        // stable and nightly behavior identical. The catch-all arm also
+        // the behavior identical on every toolchain. The catch-all arm also
         // keeps out-of-range values from reaching LLVM, which only accepts
         // 0..=3 and crashes otherwise.
         match LOCALITY {
@@ -408,7 +436,7 @@ pub fn prefetch_read_data<T: ?Sized, const LOCALITY: i32>(addr: *const T) {
 /// * `addr` - A pointer to the data to prefetch.
 /// * `LOCALITY` - The cache level to prefetch into: `0` = L1, `1` = L2,
 ///   `2` = L3, any other value = non-temporal. The convention is identical
-///   on stable and nightly toolchains. On `x86`/`x86_64` there is a single
+///   on every toolchain. On `x86`/`x86_64` there is a single
 ///   write-prefetch instruction, so `LOCALITY` is ignored there.
 ///
 /// # Supported architectures
@@ -428,8 +456,12 @@ pub fn prefetch_read_data<T: ?Sized, const LOCALITY: i32>(addr: *const T) {
 /// and `powerpc64` have a single write-prefetch instruction with no
 /// cache-level selection, so `LOCALITY` is ignored there. On other targets,
 /// and on stable compilers older than the listed versions, this compiles to
-/// a no-op. On nightly, the hint is lowered by LLVM for every architecture
-/// that supports one.
+/// a no-op.
+///
+/// On nightly compilers that provide LLVM's prefetch intrinsic (detected when
+/// the crate is built), architectures other than `x86`/`x86_64` use it
+/// instead: it covers every architecture LLVM has a prefetch instruction
+/// for, and folds the address computation.
 #[inline(always)]
 #[cfg(feature = "prefetch")]
 pub fn prefetch_write_data<T: ?Sized, const LOCALITY: i32>(addr: *const T) {
@@ -437,7 +469,7 @@ pub fn prefetch_write_data<T: ?Sized, const LOCALITY: i32>(addr: *const T) {
     // pointers, which neither a register operand nor the intrinsics accept.
     let addr = addr as *const u8;
     let _ = addr;
-    #[cfg(branches_stable)]
+    #[cfg(not(branches_intrinsics_prefetch))]
     {
         // x86_64 keeps its `asm!` block (stable since Rust 1.59): LLVM only
         // lowers a write prefetch to `prefetchw` when the PRFCHW target
@@ -551,11 +583,13 @@ pub fn prefetch_write_data<T: ?Sized, const LOCALITY: i32>(addr: *const T) {
             ); // Write-prefetch
         }
     }
-    #[cfg(branches_nightly)]
+    // build.rs only sets this cfg on nightly, for architectures other than
+    // x86, and after checking that these exact calls compile.
+    #[cfg(branches_intrinsics_prefetch)]
     {
         // `core::intrinsics` uses the opposite locality convention
         // (0 = no locality .. 3 = maximally local), so translate to keep
-        // stable and nightly behavior identical. The catch-all arm also
+        // the behavior identical on every toolchain. The catch-all arm also
         // keeps out-of-range values from reaching LLVM, which only accepts
         // 0..=3 and crashes otherwise.
         match LOCALITY {

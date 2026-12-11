@@ -122,6 +122,60 @@ jobs:
           RUSTFLAGS: "--cfg branches_check_asm -C target-feature=+zicbop"
         run: cargo build --target ${{ matrix.target }} --all-features
 
+  # The crate must build on any nightly, not only the newest one (issue #13).
+  # Unstable APIs are detected by build.rs instead of being assumed from the
+  # channel, so pinned nightlies on both sides of each upstream rename have
+  # to build, in the configurations that use those APIs:
+  # 2022-03-01 -> prefetch intrinsics without a const generic locality,
+  #               `core::intrinsics::abort`,
+  # 2026-09-15 -> `core::process::abort_immediate`,
+  # 2026-11-18 -> `core::process::crash`.
+  nightly_compat:
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - nightly-2022-03-01
+          - nightly-2026-09-15
+          - nightly-2026-11-18
+          - nightly
+        target:
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+
+    name: ${{ matrix.version }} - ${{ matrix.target }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@master
+
+      - name: Install ${{ matrix.version }}
+        run: |
+          rustup toolchain install ${{ matrix.version }} --profile minimal
+          rustup default ${{ matrix.version }}
+          rustup target add ${{ matrix.target }}
+
+      # The oldest nightly cannot resolve the dev-dependencies.
+      - name: Strip dev-only manifest sections
+        run: |
+          python3 - <<'EOF'
+          import re
+          src = open('Cargo.toml').read()
+          src = re.sub(r'\n\[dev-dependencies\][^[]*', '\n', src)
+          src = re.sub(r'\n\[\[bench\]\][^[]*', '\n', src)
+          open('Cargo.toml', 'w').write(src)
+          EOF
+
+      - name: Build
+        env:
+          RUSTFLAGS: "--cfg branches_check_asm"
+        run: cargo build --offline --target ${{ matrix.target }} --all-features
+
+      - name: Build no-std
+        env:
+          RUSTFLAGS: "--cfg branches_check_asm"
+        run: cargo build --offline --target ${{ matrix.target }} --no-default-features --features prefetch
+
   # Inline assembly was stabilized per architecture: s390x in 1.84, PowerPC in
   # 1.95. Build both sides of each boundary and assert the prefetch
   # instructions are emitted exactly on the toolchains that support them --
