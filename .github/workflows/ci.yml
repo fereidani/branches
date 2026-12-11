@@ -183,7 +183,9 @@ jobs:
       - name: Assert prefetch instructions are ${{ matrix.expect }}
         run: |
           set -eu
-          asm=$(ls target/${{ matrix.target }}/debug/deps/branches-*.s)
+          # Not a fixed path: newer cargo keeps build output out of `deps/`.
+          asm=$(find target -name 'branches-*.s')
+          test -n "$asm"
           for mnemonic in ${{ matrix.mnemonics }}; do
             if grep -qw "$mnemonic" $asm; then
               found=present
@@ -252,7 +254,9 @@ jobs:
       - name: Assert read prefetch is emitted and prefetchw is ${{ matrix.prefetchw }}
         run: |
           set -eu
-          asm=$(ls target/debug/deps/branches-*.s)
+          # Not a fixed path: newer cargo keeps build output out of `deps/`.
+          asm=$(find target -name 'branches-*.s')
+          test -n "$asm"
           check() {
             if grep -qw "$1" $asm; then
               found=present
