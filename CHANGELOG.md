@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.2
+
+- The crate now builds on every nightly, old or new ([#13](https://github.com/fereidani/branches/issues/13)). It used to select `core::intrinsics` functions by name whenever the compiler was a nightly, so each upstream rename broke one side: 0.5.0 stopped building without `std` on nightlies from 2026-10-03 (`core::intrinsics::abort` became `abort_immediate`), 0.5.1 on all nightlies before it, and nightlies from before the prefetch intrinsics took a const generic locality (2021 and 2022 ones, for example) did not build with the `prefetch` feature at all. Now:
+  - `likely`, `unlikely`, `mark_unlikely` and `assume` use the same stable implementation on every channel; `core::intrinsics` offered nothing over it.
+  - The two remaining unstable APIs are detected instead of assumed: the build script test-compiles each one with the compiler and flags of the current build (nightly only) and falls back to the stable code when it does not compile. Without `std`, `abort()` traps through `core::process::crash`, `core::process::abort_immediate` or `core::intrinsics::abort`, whichever the nightly has, and panics as on stable otherwise. With the `prefetch` feature, architectures other than `x86`/`x86_64` use LLVM's prefetch intrinsic when the nightly provides it, and inline assembly otherwise.
+  - Stable builds, and nightly builds with the default features for `x86`/`x86_64`, run no probe at all.
+- On `x86`/`x86_64`, nightly now emits the same prefetch instructions as stable. `prefetch_write_data` used to emit `prefetcht0` on nightly and `prefetchw` on stable for the same call on a default `x86_64` build.
+- `prefetch_read_data` and `prefetch_write_data` accept pointers to unsized types (`T: ?Sized`): slices, `str` and trait objects no longer need a cast. Only the address is used.
+- The crate documentation is the README on rustc 1.66 and newer (previously 1.54) and the short summary on older compilers: a README example uses `core::hint::black_box`, which made `cargo test --doc` fail on rustc 1.54-1.65.
+- On `x86`/`x86_64`, `prefetch_read_data` now uses the stable `core::arch` intrinsic `_mm_prefetch` instead of inline assembly. An `asm!` block needs the address in a register, which cost an extra `lea`/`add` in front of every prefetch whose address was computed (`prefetcht0 [rax]` after `lea rax, [rdi + 8*rsi]; add rax, 128`); the intrinsic lets LLVM fold the computation into the instruction (`prefetcht0 [rdi + 8*rsi + 128]`) and treat the prefetch like any other instruction when optimizing the surrounding code. `_mm_prefetch` is stable since Rust 1.27, so read prefetch is also no longer a no-op on rustc 1.51-1.58.
+- Write prefetch on `x86_64` still emits `prefetchw` through inline assembly on rustc 1.59+: LLVM only selects `prefetchw` when the build targets a CPU with the PRFCHW extension, which is not part of the `x86_64` baseline, so the intrinsic would turn default builds into a read prefetch. On 32-bit `x86`, and on `x86_64` with rustc 1.51-1.58 (previously a no-op), `prefetch_write_data` now goes through `_mm_prefetch` with `_MM_HINT_ET0`: it emits `prefetchw` when the build targets a CPU with PRFCHW (rustc 1.54+) and `prefetcht0` otherwise.
+- No other architecture has a stable prefetch intrinsic yet (`core::arch::aarch64::_prefetch` is still unstable), so `aarch64`, `riscv64`, `s390x` and PowerPC keep their inline assembly.
+
+## 0.5.1
+
+- Fixed the build without the `std` feature on nightly 2026-10-03 and newer, where `core::intrinsics::abort` was renamed to `abort_immediate`. Nightlies older than that stopped building in the same configuration, which the following release fixes.
+
 ## 0.5.0
 
 - The minimum supported Rust version is reduced from 1.59 to 1.51.0, the release that stabilized the const generics used by the prefetch API. Inline assembly is only stable since 1.59, so on stable 1.51-1.58 the prefetch functions compile to no-ops on every architecture; the branch hint functions are unaffected. Crate-level documentation (the README include) requires rustc 1.54 and falls back to a short doc string on older compilers.
