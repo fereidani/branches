@@ -4,10 +4,11 @@ use std::str;
 
 // rustc releases gating version-dependent code paths. Keep in sync with the
 // cfg names used in src/lib.rs and the check-cfg list in Cargo.toml.
-// 1.54: macro invocations in attribute values (`doc = include_str!(...)`),
-//       `core::arch::x86_64::_MM_HINT_ET0`.
+// 1.54: `core::arch::x86_64::_MM_HINT_ET0`.
 // 1.57: `unreachable_unchecked` callable in const fn (`assume` emits a hint).
 // 1.59: inline assembly on x86/x86_64, aarch64 and riscv64.
+// 1.66: `core::hint::black_box`, used by the README examples that become the
+//       crate documentation (and its doctests) through `include_str!`.
 // 1.81: `core::hint::assert_unchecked`.
 // 1.84: inline assembly on s390x.
 // 1.95: inline assembly on powerpc/powerpc64, `core::hint::cold_path`.
@@ -15,6 +16,7 @@ const VERSION_CFGS: &[(u64, u64, &str)] = &[
     (1, 54, "rustc_ge_1_54_0"),
     (1, 57, "rustc_ge_1_57_0"),
     (1, 59, "rustc_ge_1_59_0"),
+    (1, 66, "rustc_ge_1_66_0"),
     (1, 81, "rustc_ge_1_81_0"),
     (1, 84, "rustc_ge_1_84_0"),
     (1, 95, "rustc_ge_1_95_0"),

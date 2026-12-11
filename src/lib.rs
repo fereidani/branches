@@ -1,13 +1,16 @@
 #![cfg_attr(not(feature = "std"), no_std)]
-// `doc = include_str!(...)` needs rustc 1.54, and the nested cfg_attr is
-// load-bearing: pre-1.54 parsers reject this grammar even inside a disabled
-// cfg_attr, but never validate the token tree of an inner list-form attribute.
+// The README examples double as doctests and use `core::hint::black_box`,
+// which needs rustc 1.66, so older compilers get a short summary instead.
+// `doc = include_str!(...)` itself needs rustc 1.54, and the nested cfg_attr
+// is load-bearing: pre-1.54 parsers reject this grammar even inside a
+// disabled cfg_attr, but never validate the token tree of an inner list-form
+// attribute.
 #![cfg_attr(
-    rustc_ge_1_54_0,
+    rustc_ge_1_66_0,
     cfg_attr(all(), doc = include_str!("../README.md"))
 )]
 #![cfg_attr(
-    not(rustc_ge_1_54_0),
+    not(rustc_ge_1_66_0),
     doc = "Branch prediction hints (`likely`, `unlikely`, `mark_unlikely`), control-flow \
            assumptions (`assume`), `abort`, and CPU cache prefetch helpers for stable Rust. \
            See the project README for the full documentation."

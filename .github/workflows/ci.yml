@@ -244,8 +244,8 @@ jobs:
       - name: Build no-std
         run: cargo build --offline --no-default-features
 
-      # 1.51-1.53 exercise the plain doc-string fallback, 1.54+ the
-      # `doc = include_str!("../README.md")` path.
+      # All three use the plain doc-string fallback: the README becomes the
+      # crate documentation from 1.66, which the test jobs above cover.
       - name: Build docs
         run: cargo doc --offline --all-features
 

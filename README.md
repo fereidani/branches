@@ -169,7 +169,7 @@ By correctly using the functions provided by branches, you can achieve a 10-20% 
 
 ## Minimum Supported Rust Version
 
-The MSRV is 1.51.0, the release that stabilized the const generics used by the prefetch API. The branch hint functions (`likely`, `unlikely`, `mark_unlikely`, `abort`) are fully functional on every supported compiler; `assume` is a `const fn` that compiles to a no-op on rustc 1.51-1.56; the prefetch functions emit instructions on every supported compiler on `x86`/`x86_64`, and starting with the rustc versions listed above on the other architectures, where they compile to no-ops on older stable compilers.
+The MSRV is 1.51.0, the release that stabilized the const generics used by the prefetch API. The branch hint functions (`likely`, `unlikely`, `mark_unlikely`, `abort`) are fully functional on every supported compiler; `assume` is a `const fn` that compiles to a no-op on rustc 1.51-1.56; the prefetch functions emit instructions on every supported compiler on `x86`/`x86_64`, and starting with the rustc versions listed above on the other architectures, where they compile to no-ops on older stable compilers. The crate documentation is this README on rustc 1.66 and newer (its examples use `core::hint::black_box`) and a short summary on older compilers.
 
 ## License
 
